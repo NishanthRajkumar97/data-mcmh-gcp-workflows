@@ -1,0 +1,38 @@
+# Cloud Build — Triggered on Pull Request to main
+# Runs: YAML validation + terraform plan (against dev)
+steps:
+  # Step 1: Validate workflow YAML files
+  - id: "validate-workflows"
+    name: "python:3.11-slim"
+    entrypoint: "bash"
+    args:
+      - "-c"
+      - |
+        pip install pyyaml --quiet
+        python scripts/validate-workflows.py
+
+  # Step 2: Terraform init (dev environment root)
+  - id: "tf-init"
+    name: "hashicorp/terraform:1.7"
+    dir: "infra/dev"
+    args:
+      - "init"
+
+  # Step 3: Terraform validate
+  - id: "tf-validate"
+    name: "hashicorp/terraform:1.7"
+    dir: "infra/dev"
+    args:
+      - "validate"
+
+  # Step 4: Terraform plan (against dev environment)
+  - id: "tf-plan"
+    name: "hashicorp/terraform:1.7"
+    dir: "infra/dev"
+    args:
+      - "plan"
+      - "-out=plan.tfplan"
+
+options:
+  logging: CLOUD_LOGGING_ONLY
+

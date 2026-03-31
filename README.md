@@ -59,21 +59,78 @@ Curated data from the hub is pushed out to marketing platforms, activation tools
 
 ---
 
-## Repository Structure
+## Repository Structure — Option B: Per-Environment Terraform Roots
 
-> **Note:** The repository structure is currently being finalised. See [`temp/repo-structure-options.html`](temp/repo-structure-options.html) for the options under consideration.
-
-Once settled, the structure will follow one of these patterns:
+This branch implements **Option B** — each environment (`dev`, `stage`, `prod`) has its own Terraform root directory with isolated state, sharing a common reusable module. This provides maximum state isolation and explicit per-environment configuration.
 
 ```
 data-mcmh-gcp-workflows/
-├── workflows/          # Workflow YAML definitions
-├── terraform/          # Infrastructure-as-Code for deploying workflows
-├── cloudbuild/         # CI/CD pipeline configurations (Cloud Build)
-├── modules/            # Reusable Terraform modules
-├── scripts/            # Helper scripts (validation, linting)
-└── temp/               # (git-ignored) Analysis & brainstorming docs
+├── workflows/                              # Workflow YAML definitions (shared across envs)
+│   ├── inbound-ad-platform-load/
+│   │   └── workflow.yaml                   # Inbound ETL: ad platform → BigQuery
+│   └── outbound-audience-export/
+│       └── workflow.yaml                   # Outbound: BigQuery → marketing channels
+│
+├── modules/                                # Shared Terraform modules
+│   └── workflow/                           # Reusable module: workflow + scheduler pair
+│       ├── main.tf
+│       ├── variables.tf
+│       └── outputs.tf
+│
+├── infra/                                  # Per-environment Terraform roots
+│   ├── dev/
+│   │   ├── main.tf                         # Module calls for each workflow
+│   │   ├── variables.tf
+│   │   ├── outputs.tf
+│   │   ├── providers.tf
+│   │   ├── backend.tf                      # GCS state: prefix=workflows-dev
+│   │   └── terraform.tfvars                # Dev-specific values
+│   ├── stage/
+│   │   ├── main.tf
+│   │   ├── variables.tf
+│   │   ├── outputs.tf
+│   │   ├── providers.tf
+│   │   ├── backend.tf                      # GCS state: prefix=workflows-stage
+│   │   └── terraform.tfvars                # Stage-specific values
+│   └── prod/
+│       ├── main.tf
+│       ├── variables.tf
+│       ├── outputs.tf
+│       ├── providers.tf
+│       ├── backend.tf                      # GCS state: prefix=workflows-prod
+│       └── terraform.tfvars                # Prod-specific values
+│
+├── cloudbuild/                             # Cloud Build CI/CD pipelines
+│   ├── cloudbuild-pr.yaml                  # PR trigger → validate + terraform plan
+│   └── cloudbuild-apply.yaml               # Deploy trigger → terraform apply
+│
+├── scripts/                                # Helper scripts
+│   └── validate-workflows.py              # YAML syntax + structure validation
+│
+├── .gitignore
+└── README.md
 ```
+
+### How It Works
+
+1. **Developers** create or edit workflow YAML files under `workflows/<workflow-name>/`.
+2. **Shared module** (`modules/workflow/`) defines the `google_workflows_workflow` + `google_cloud_scheduler_job` resource pair once.
+3. **Each environment root** (`infra/dev/`, `infra/stage/`, `infra/prod/`) calls the shared module for each workflow, with environment-specific values in `terraform.tfvars`.
+4. **Adding a new workflow** requires: (a) adding the YAML folder, and (b) adding a module call in each environment's `main.tf`.
+5. **State isolation** — each environment has its own `backend.tf` with a unique GCS prefix, so `terraform apply` in dev cannot affect prod state.
+
+### Scheduling
+
+Each workflow has a Cloud Scheduler job created via the shared module. Schedules are **paused in dev and stage**, **active in prod only** — controlled via `schedules_paused` in each environment's `terraform.tfvars`.
+
+### Trade-offs
+
+| ✅ Pros | ⚠️ Cons |
+|--------|---------|
+| Full state isolation per environment | More files to maintain (3 root directories) |
+| Can deploy one env without touching others | Adding a workflow requires editing 3 `main.tf` files |
+| Easy to diff env configs side by side | Some code duplication across env roots |
+| Familiar pattern for Terraform teams | Requires discipline to keep envs in sync |
 
 ---
 

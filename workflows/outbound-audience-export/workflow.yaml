@@ -1,0 +1,76 @@
+main:
+  params: [args]
+  steps:
+    - init:
+        assign:
+          - project_id: ${sys.get_env("GOOGLE_CLOUD_PROJECT_ID")}
+          - dataset: "mcmh_curated"
+          - gcs_export_bucket: ${project_id + "-mcmh-outbound"}
+          - export_prefix: "audience_segments/"
+          - gke_api_base: ${args.gke_api_base_url}
+
+    - log_start:
+        call: sys.log
+        args:
+          text: ${"Starting outbound-audience-export workflow in project " + project_id}
+          severity: INFO
+
+    - extract_audience_segments:
+        call: googleapis.bigquery.v2.jobs.query
+        args:
+          projectId: ${project_id}
+          body:
+            query: "CALL `mcmh_curated.sp_extract_audience_segments`()"
+            useLegacySql: false
+            timeoutMs: 600000
+        result: extract_result
+
+    - log_extract_complete:
+        call: sys.log
+        args:
+          text: "Audience segment extraction completed"
+          severity: INFO
+
+    - export_to_gcs:
+        call: googleapis.bigquery.v2.jobs.insert
+        args:
+          projectId: ${project_id}
+          body:
+            configuration:
+              extract:
+                sourceTable:
+                  projectId: ${project_id}
+                  datasetId: ${dataset}
+                  tableId: "audience_segments_export"
+                destinationUris:
+                  - ${"gs://" + gcs_export_bucket + "/" + export_prefix + "segments_*.csv"}
+                destinationFormat: "CSV"
+                printHeader: true
+        result: export_result
+
+    - push_to_marketing_channel:
+        call: http.post
+        args:
+          url: ${gke_api_base + "/api/v1/audience/push"}
+          auth:
+            type: OIDC
+          body:
+            source_bucket: ${gcs_export_bucket}
+            source_prefix: ${export_prefix}
+            channel: "marketing_platform"
+          timeout: 300
+        result: push_result
+
+    - log_complete:
+        call: sys.log
+        args:
+          text: ${"outbound-audience-export workflow completed. Push status: " + push_result.body.status}
+          severity: INFO
+
+    - return_result:
+        return:
+          status: "SUCCESS"
+          segments_extracted: ${extract_result}
+          export_job: ${export_result}
+          push_status: ${push_result.body.status}
+

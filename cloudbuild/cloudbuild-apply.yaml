@@ -1,0 +1,44 @@
+# Cloud Build — Triggered on merge to main (deploy) or manual trigger
+# Substitution variables set per trigger:
+#   _ENV = "dev" | "stage" | "prod"
+substitutions:
+  _ENV: "dev"
+
+steps:
+  # Step 1: Validate workflow YAML files
+  - id: "validate-workflows"
+    name: "python:3.11-slim"
+    entrypoint: "bash"
+    args:
+      - "-c"
+      - |
+        pip install pyyaml --quiet
+        python scripts/validate-workflows.py
+
+  # Step 2: Terraform init (environment-specific root)
+  - id: "tf-init"
+    name: "hashicorp/terraform:1.7"
+    dir: "infra/${_ENV}"
+    args:
+      - "init"
+
+  # Step 3: Terraform plan
+  - id: "tf-plan"
+    name: "hashicorp/terraform:1.7"
+    dir: "infra/${_ENV}"
+    args:
+      - "plan"
+      - "-out=plan.tfplan"
+
+  # Step 4: Terraform apply
+  - id: "tf-apply"
+    name: "hashicorp/terraform:1.7"
+    dir: "infra/${_ENV}"
+    args:
+      - "apply"
+      - "-auto-approve"
+      - "plan.tfplan"
+
+options:
+  logging: CLOUD_LOGGING_ONLY
+

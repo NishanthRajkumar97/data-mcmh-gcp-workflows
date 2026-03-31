@@ -1,0 +1,67 @@
+main:
+  params: [args]
+  steps:
+    - init:
+        assign:
+          - project_id: ${sys.get_env("GOOGLE_CLOUD_PROJECT_ID")}
+          - dataset: "mcmh_raw"
+          - gcs_bucket: ${project_id + "-mcmh-inbound"}
+          - source_prefix: "ad_platform/"
+
+    - log_start:
+        call: sys.log
+        args:
+          text: ${"Starting inbound-ad-platform-load workflow in project " + project_id}
+          severity: INFO
+
+    - call_landing_to_raw_sp:
+        call: googleapis.bigquery.v2.jobs.query
+        args:
+          projectId: ${project_id}
+          body:
+            query: "CALL `mcmh_raw.sp_load_ad_platform_landing_to_raw`()"
+            useLegacySql: false
+            timeoutMs: 600000
+        result: raw_load_result
+
+    - log_raw_complete:
+        call: sys.log
+        args:
+          text: "Raw load stored procedure completed successfully"
+          severity: INFO
+
+    - call_raw_to_curated_sp:
+        call: googleapis.bigquery.v2.jobs.query
+        args:
+          projectId: ${project_id}
+          body:
+            query: "CALL `mcmh_curated.sp_transform_ad_platform_raw_to_curated`()"
+            useLegacySql: false
+            timeoutMs: 600000
+        result: curated_result
+
+    - cleanup_gcs_files:
+        call: http.post
+        args:
+          url: ${"https://us-central1-" + project_id + ".cloudfunctions.net/mcmh-gcs-cleanup"}
+          auth:
+            type: OIDC
+          body:
+            bucket: ${gcs_bucket}
+            prefix: ${source_prefix}
+            olderThanHours: 24
+        result: cleanup_result
+
+    - log_complete:
+        call: sys.log
+        args:
+          text: ${"inbound-ad-platform-load workflow completed. Files cleaned: " + string(cleanup_result.body.deletedCount)}
+          severity: INFO
+
+    - return_result:
+        return:
+          status: "SUCCESS"
+          raw_load: ${raw_load_result}
+          curated_transform: ${curated_result}
+          files_cleaned: ${cleanup_result.body.deletedCount}
+
