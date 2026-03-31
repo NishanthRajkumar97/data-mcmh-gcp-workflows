@@ -59,21 +59,58 @@ Curated data from the hub is pushed out to marketing platforms, activation tools
 
 ---
 
-## Repository Structure
+## Repository Structure — Option A: Flat Workflows + Shared Terraform
 
-> **Note:** The repository structure is currently being finalised. See [`temp/repo-structure-options.html`](temp/repo-structure-options.html) for the options under consideration.
-
-Once settled, the structure will follow one of these patterns:
+This branch implements **Option A** — a simple, flat structure where each workflow has an explicit Terraform resource block, and a single Terraform root module is shared across all environments using `.tfvars` files.
 
 ```
 data-mcmh-gcp-workflows/
-├── workflows/          # Workflow YAML definitions
-├── terraform/          # Infrastructure-as-Code for deploying workflows
-├── cloudbuild/         # CI/CD pipeline configurations (Cloud Build)
-├── modules/            # Reusable Terraform modules
-├── scripts/            # Helper scripts (validation, linting)
-└── temp/               # (git-ignored) Analysis & brainstorming docs
+├── workflows/                              # Workflow YAML definitions
+│   ├── inbound-ad-platform-load/
+│   │   └── workflow.yaml                   # Inbound ETL: ad platform → BigQuery
+│   └── outbound-audience-export/
+│       └── workflow.yaml                   # Outbound: BigQuery → marketing channels
+│
+├── terraform/                              # Single shared Terraform root
+│   ├── main.tf                             # Explicit resource per workflow + scheduler
+│   ├── variables.tf                        # Input variables
+│   ├── outputs.tf                          # Output values
+│   ├── providers.tf                        # Provider & version constraints
+│   ├── backend.tf                          # GCS remote state (prefix per env)
+│   └── environments/                       # Per-environment variable values
+│       ├── dev.tfvars
+│       ├── stage.tfvars
+│       └── prod.tfvars
+│
+├── cloudbuild/                             # Cloud Build CI/CD pipelines
+│   ├── cloudbuild-pr.yaml                  # PR trigger → validate + terraform plan
+│   └── cloudbuild-apply.yaml               # Deploy trigger → terraform apply
+│
+├── scripts/                                # Helper scripts
+│   └── validate-workflows.py              # YAML syntax + structure validation
+│
+├── .gitignore
+└── README.md
 ```
+
+### How It Works
+
+1. **Developers** create or edit workflow YAML files under `workflows/<workflow-name>/`.
+2. **Terraform** has an explicit `google_workflows_workflow` + `google_cloud_scheduler_job` resource block per workflow in `main.tf`.
+3. **Adding a new workflow** requires: (a) adding the YAML folder, and (b) adding resource blocks in `main.tf`.
+4. **Environment differences** (project ID, service accounts, schedule pause state) are handled by `.tfvars` files — one per environment.
+
+### Scheduling
+
+Each workflow has a corresponding Cloud Scheduler job defined in `terraform/main.tf`. Schedules are **paused in dev and stage**, **active in prod only** — controlled via the `schedules_paused` variable in each `.tfvars` file.
+
+### Trade-offs
+
+| ✅ Pros | ⚠️ Cons |
+|--------|---------|
+| Simple and easy to understand | Adding a workflow requires editing `main.tf` |
+| Single Terraform state per env | All workflows deploy together |
+| Low barrier for new team members | Can get unwieldy at 50+ workflows |
 
 ---
 
