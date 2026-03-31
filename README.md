@@ -59,21 +59,78 @@ Curated data from the hub is pushed out to marketing platforms, activation tools
 
 ---
 
-## Repository Structure
+## Repository Structure — Option C: Dynamic Discovery
 
-> **Note:** The repository structure is currently being finalised. See [`temp/repo-structure-options.html`](temp/repo-structure-options.html) for the options under consideration.
-
-Once settled, the structure will follow one of these patterns:
+This branch implements **Option C** — Terraform automatically discovers workflows from the filesystem using `fileset()` + `for_each`. Developers only need to add a workflow folder with `workflow.yaml` and `config.yaml`; **no Terraform edits required**.
 
 ```
 data-mcmh-gcp-workflows/
-├── workflows/          # Workflow YAML definitions
-├── terraform/          # Infrastructure-as-Code for deploying workflows
-├── cloudbuild/         # CI/CD pipeline configurations (Cloud Build)
-├── modules/            # Reusable Terraform modules
-├── scripts/            # Helper scripts (validation, linting)
-└── temp/               # (git-ignored) Analysis & brainstorming docs
+├── workflows/                              # Workflow definitions (auto-discovered)
+│   ├── inbound-ad-platform-load/
+│   │   ├── workflow.yaml                   # Workflow definition (Cloud Workflows YAML)
+│   │   └── config.yaml                     # Metadata: name, description, labels, schedule
+│   └── outbound-audience-export/
+│       ├── workflow.yaml
+│       └── config.yaml
+│
+├── terraform/                              # Single shared Terraform root
+│   ├── main.tf                             # Dynamic discovery via for_each + fileset()
+│   ├── variables.tf                        # Input variables
+│   ├── outputs.tf                          # Output values (dynamically generated)
+│   ├── providers.tf                        # Provider & version constraints
+│   ├── backend.tf                          # GCS remote state (prefix per env)
+│   └── environments/                       # Per-environment variable values
+│       ├── dev.tfvars
+│       ├── stage.tfvars
+│       └── prod.tfvars
+│
+├── cloudbuild/                             # Cloud Build CI/CD pipelines
+│   ├── cloudbuild-pr.yaml                  # PR trigger → validate + terraform plan
+│   └── cloudbuild-apply.yaml               # Deploy trigger → terraform apply
+│
+├── scripts/                                # Helper scripts
+│   └── validate-workflows.py              # YAML syntax + structure + config validation
+│
+├── .gitignore
+└── README.md
 ```
+
+### How It Works
+
+1. **Developers** create a new folder under `workflows/<workflow-name>/` containing:
+   - `workflow.yaml` — the Cloud Workflow definition
+   - `config.yaml` — metadata (name, description, labels, schedule cron/timezone)
+2. **Terraform** uses `fileset()` to discover all `config.yaml` files, parses them with `yamldecode()`, and creates `google_workflows_workflow` + `google_cloud_scheduler_job` resources dynamically via `for_each`.
+3. **Adding a new workflow** requires **zero Terraform changes** — just add the folder and commit.
+4. **Environment differences** (project ID, service accounts, schedule pause state) are handled by `.tfvars` files.
+
+### config.yaml Format
+
+Each workflow folder must contain a `config.yaml` with this structure:
+
+```yaml
+name: my-workflow-name
+description: "What this workflow does"
+labels:
+  direction: inbound    # or outbound
+  domain: my-domain
+schedule:
+  cron: "0 6 * * *"     # Standard cron expression
+  timezone: "America/Chicago"
+```
+
+### Scheduling
+
+Schedules are defined in each workflow's `config.yaml` and auto-created as Cloud Scheduler jobs. Schedules are **paused in dev and stage**, **active in prod only** — controlled via the `schedules_paused` variable in each `.tfvars` file.
+
+### Trade-offs
+
+| ✅ Pros | ⚠️ Cons |
+|--------|---------|
+| Zero Terraform edits to add workflows | More complex Terraform (for_each, yamldecode) |
+| Developers only touch YAML | Harder to debug Terraform issues |
+| Scales elegantly to 100+ workflows | All workflows still share one state |
+| Schedule metadata lives with the workflow | config.yaml schema must be documented |
 
 ---
 

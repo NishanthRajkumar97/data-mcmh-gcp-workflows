@@ -1,0 +1,12 @@
+# Workflow configuration — consumed by Terraform for auto-discovery
+name: inbound-ad-platform-load
+description: "Inbound ETL: Load ad platform data from GCS landing to BigQuery raw and curated layers"
+
+labels:
+  direction: inbound
+  domain: ad-platform
+
+schedule:
+  cron: "0 6 * * *"       # 6:00 AM daily
+  timezone: "America/Chicago"
+
